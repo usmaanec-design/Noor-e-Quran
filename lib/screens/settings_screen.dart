@@ -72,6 +72,15 @@ class SettingsScreen extends StatelessWidget {
         onTap: () => _openSubPage(context, 'نماز کے اوقات اور مسلک', const _PrayerMethodSubPage()),
       ),
       (
+        title: 'خشوع / فوکس موڈ (Focus Mode)',
+        subtitle: appState.focusButtonVisible
+            ? 'فلوٹنگ بٹن آن • ${appState.focusTapToToggle ? "ٹیپ ٹوگل آن" : "ٹیپ ٹوگل بند"}'
+            : 'فلوٹنگ بٹن بند',
+        icon: Icons.fullscreen_rounded,
+        color: const Color(0xFF0D9488),
+        onTap: () => _openSubPage(context, 'خشوع / فوکس موڈ سیٹنگز', const _FocusModeSettingsSubPage()),
+      ),
+      (
         title: 'دعا کی درخواست ڈیٹا مینجمنٹ',
         subtitle: '${appState.communityDuas.length} محفوظ دعائیں • 1 ہفتے بعد خودکار صاف',
         icon: Icons.cleaning_services_rounded,
@@ -646,6 +655,111 @@ class _PrayerMethodSubPage extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FocusModeSettingsSubPage extends StatelessWidget {
+  const _FocusModeSettingsSubPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final appState = context.watch<AppState>();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'خشوع / فوکس موڈ (Focus Mode Settings)',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'تلاوتِ قرآن اور تسبیح کے دوران تمام بارز اور آئیکنز کو ہٹا کر پرسکون فل اسکرین موڈ فعال کریں۔',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const Divider(height: 20),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'مووایبل فوکس بٹن دکھائیں (Show Floating Button)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'اسکرین کے کنارے پر چپکنے والا 44px گلاس بٹن',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  value: appState.focusButtonVisible,
+                  onChanged: (v) => appState.setFocusButtonVisible(v),
+                ),
+                const Divider(),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'اسکرین ٹیپ سے بارز ٹوگل کریں (Tap Screen to Toggle)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'قرآن پڑھتے وقت اسکرین پر ایک ٹیپ سے فوکس موڈ آن/آف کریں',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  value: appState.focusTapToToggle,
+                  onChanged: (v) => appState.setFocusTapToToggle(v),
+                ),
+                const Divider(),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'فوکس موڈ میں آیات کے آئیکنز چھپائیں',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'بُک مارک، پسندیدہ، کاپی اور پلے بٹن خودکار چھپ جائیں گے',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  value: appState.focusHideAyahActions,
+                  onChanged: (v) => appState.setFocusHideAyahActions(v),
+                ),
+                const Divider(),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'بٹن کی پوزیشن یاد رکھیں (Remember Position)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'بٹن کا دایاں/بایاں کنارہ اور اونچائی محفوظ رکھیں',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  value: appState.focusRememberPosition,
+                  onChanged: (v) => appState.setFocusRememberPosition(v),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await appState.resetFocusButtonPosition();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('فوکس بٹن کی پوزیشن ری سیٹ ہو گئی'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: const Text('بٹن کی پوزیشن ری سیٹ کریں'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -10,6 +10,7 @@ import 'screens/settings_screen.dart';
 import 'services/app_state.dart';
 import 'services/audio_player_service.dart';
 import 'theme/app_theme.dart';
+import 'widgets/khushoo_focus_button.dart';
 import 'widgets/mini_audio_player.dart';
 
 Future<void> main() async {
@@ -162,7 +163,18 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
       child: Stack(
         children: [
           Scaffold(
-            appBar: AppBar(
+            appBar: PreferredSize(
+              preferredSize: Size.fromHeight(appState.isFocusMode ? 0 : 62),
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeInOutCubic,
+                offset: appState.isFocusMode ? const Offset(0, -1) : Offset.zero,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 220),
+                  opacity: appState.isFocusMode ? 0.0 : 1.0,
+                  child: IgnorePointer(
+                    ignoring: appState.isFocusMode,
+                    child: AppBar(
               toolbarHeight: 62,
               flexibleSpace: Container(
                 decoration: BoxDecoration(
@@ -249,6 +261,10 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
                 ),
               ],
             ),
+                  ),
+                ),
+              ),
+            ),
             body: Stack(
               children: [
                 // Smooth fade + subtle lift transition on tab switch while keeping scroll state!
@@ -273,7 +289,7 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
                 ),
 
                 // Properly SafeArea-padded floating "مینو" pill ABOVE Android system navigation buttons!
-                if (!_isNavBarVisible)
+                if (!_isNavBarVisible && !appState.isFocusMode)
                   Positioned(
                     bottom: bottomInset + 14,
                     left: 0,
@@ -323,18 +339,32 @@ class _MainShellState extends State<MainShell> with SingleTickerProviderStateMix
                   ),
               ],
             ),
-            bottomNavigationBar: _isNavBarVisible
-                ? _LuxuryBottomNavBar(
-                    accentColor: accent,
-                    selectedIndex: tabIdx,
-                    onSelect: (i) => appState.setTab(i),
-                    onHide: () => setState(() => _isNavBarVisible = false),
-                  )
-                : null,
+            bottomNavigationBar: AnimatedSlide(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeInOutCubic,
+              offset: (!_isNavBarVisible || appState.isFocusMode)
+                  ? const Offset(0, 1)
+                  : Offset.zero,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 220),
+                opacity: (!_isNavBarVisible || appState.isFocusMode) ? 0.0 : 1.0,
+                child: (!_isNavBarVisible || appState.isFocusMode)
+                    ? const SizedBox.shrink()
+                    : _LuxuryBottomNavBar(
+                        accentColor: accent,
+                        selectedIndex: tabIdx,
+                        onSelect: (i) => appState.setTab(i),
+                        onHide: () => setState(() => _isNavBarVisible = false),
+                      ),
+              ),
+            ),
           ),
 
           // Global Draggable Mini Audio Player
           const DraggableMiniAudioPlayer(),
+
+          // Global Movable Glassmorphism "Khushoo / Focus Mode" Floating Button
+          if (!_showSplash) const KhushooFocusButton(),
 
           // Slow-Motion Luxury Splash Screen with Crisp White Bismillah
           if (_showSplash)

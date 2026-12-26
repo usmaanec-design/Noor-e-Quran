@@ -238,6 +238,17 @@ class AudioPlayerService extends ChangeNotifier {
     }
   }
 
+  /// Crisp water droplet ("pani ka qatra") sound for Dil Ki Tasbeeh
+  Future<void> playWaterDrop() async {
+    if (kIsWeb) {
+      _webAudio?.playShortClick('assets/assets/sounds/water_drop.wav');
+    } else {
+      try {
+        await _channel.invokeMethod('playTasbeehClick');
+      } catch (_) {}
+    }
+  }
+
   /// Gentle Tasbeeh-style click sound for all general app notifications (replaces Allahu Akbar)
   Future<void> playNotificationClickSound() => playTasbeehClick();
 

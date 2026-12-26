@@ -25,9 +25,13 @@ class NotificationSyncService {
     final alarms = <Map<String, dynamic>>[];
     int nextId = 9001;
 
-    final adhanUrl = settings.adhanVoiceId == 'silent'
+    final normalAdhanUrl = settings.adhanVoiceId == 'silent'
         ? ''
         : getAdhanVoiceById(settings.adhanVoiceId).url;
+    // Dedicated Fajr Azan ("As-salatu Khayrun Minan-Nawm")
+    final fajrAdhanUrl = settings.adhanVoiceId == 'silent'
+        ? ''
+        : getAdhanVoiceById('fajr_special').url;
 
     // Schedule next 3 days of Azan + 30-min Prayer Check reminders
     for (int dayOffset = 0; dayOffset < 3; dayOffset++) {
@@ -45,15 +49,25 @@ class NotificationSyncService {
         if (!prayerEnabled) continue;
 
         if (p.time.isAfter(now.add(const Duration(seconds: 5)))) {
+          final isFajr = p.key == 'Fajr';
           alarms.add({
             'id': nextId++,
             'type': 'adhan',
             'triggerAtMs': p.time.millisecondsSinceEpoch,
-            'title': '🕌 اذانِ ${p.nameUr} — نورِ قرآن',
-            'body': 'نمازِ ${p.nameUr} کا وقت ہو گیا ہے',
+            'title': isFajr
+                ? '🕌 اذانِ فجر (الصَّلَاةُ خَيْرٌ مِنَ النَّوْمِ) — نورِ قرآن'
+                : '🕌 اذانِ ${p.nameUr} — نورِ قرآن',
+            'body': isFajr
+                ? 'الصَّلَاةُ خَيْرٌ مِنَ النَّوْمِ • نمازِ فجر کا وقت ہو گیا ہے'
+                : 'نمازِ ${p.nameUr} کا وقت ہو گیا ہے',
             'prayerKey': p.key,
             'prayerNameUr': p.nameUr,
-            'adhanUrl': adhanUrl,
+            'isFajr': isFajr,
+            'channelId': isFajr ? 'fajr_azan_channel' : 'normal_azan_channel',
+            'adhanAsset': isFajr
+                ? 'assets/audio/azan_fajr.mp3'
+                : 'assets/audio/azan_normal.mp3',
+            'adhanUrl': isFajr ? fajrAdhanUrl : normalAdhanUrl,
             'adhanLength': settings.adhanLength,
           });
         }
@@ -125,15 +139,25 @@ class NotificationSyncService {
     } catch (_) {}
   }
 
-  static Future<void> showTestAdhanNotification(AppSettings settings) async {
+  static Future<void> showTestAdhanNotification(
+    AppSettings settings, {
+    bool isFajr = false,
+  }) async {
     if (kIsWeb) return;
     final adhanUrl = settings.adhanVoiceId == 'silent'
         ? ''
-        : getAdhanVoiceById(settings.adhanVoiceId).url;
+        : (isFajr
+            ? getAdhanVoiceById('fajr_special').url
+            : getAdhanVoiceById(settings.adhanVoiceId).url);
     try {
       await _channel.invokeMethod('requestNotificationPermission');
       await _channel.invokeMethod('showTestAdhanNotification', {
-        'prayerNameUr': 'ظہر (ٹیسٹ)',
+        'prayerNameUr': isFajr ? 'فجر (الصلوٰۃ خیر من النوم)' : 'ظہر (ٹیسٹ)',
+        'isFajr': isFajr,
+        'channelId': isFajr ? 'fajr_azan_channel' : 'normal_azan_channel',
+        'adhanAsset': isFajr
+            ? 'assets/audio/azan_fajr.mp3'
+            : 'assets/audio/azan_normal.mp3',
         'adhanUrl': adhanUrl,
         'adhanLength': settings.adhanLength,
       });

@@ -2,29 +2,40 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../data/quran_metadata.dart';
 import '../models/quran_models.dart';
 import '../services/app_state.dart';
 import '../services/audio_player_service.dart';
+import '../services/bookmark_resolver.dart';
 import '../services/quran_api_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/luxury_ui.dart';
 import '../widgets/tajweed_text.dart';
 
 class QuranReaderScreen extends StatefulWidget {
-  const QuranReaderScreen({super.key});
+  final QuranNavigationTarget? target;
+
+  const QuranReaderScreen({super.key, this.target});
 
   @override
   State<QuranReaderScreen> createState() => _QuranReaderScreenState();
 }
 
 class _QuranReaderScreenState extends State<QuranReaderScreen> {
-  final ScrollController _scrollController = ScrollController();
+  final ItemScrollController _itemScrollController = ItemScrollController();
+  final ScrollOffsetController _scrollOffsetController = ScrollOffsetController();
+  final ItemPositionsListener _itemPositionsListener = ItemPositionsListener.create();
+
   List<Ayah> _ayahs = [];
   bool _isLoading = true;
   String? _error;
   int _loadedSurah = 0;
   int _lastNonce = -1;
+  int _initialScrollIndex = 0;
+  int _visibleJuz = 1;
+  int? _highlightedAyahNumber;
+  Timer? _highlightTimer;
 
   // Smooth Auto-Scroll State
   bool _isAutoScrolling = false;
@@ -35,6 +46,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   @override
   void initState() {
     super.initState();
+    _itemPositionsListener.itemPositions.addListener(_onVisibleItemsChanged);
     // Track live Quran reading minutes for the Home Speedometer Engagement Meter
     _readingTimeTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) {
@@ -44,46 +56,167 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant QuranReaderScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.target != null && widget.target != oldWidget.target) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _applyNavigationTarget(widget.target!);
+      });
+    }
+  }
+
+  void _onVisibleItemsChanged() {
+    if (!mounted || _ayahs.isEmpty) return;
+    final positions = _itemPositionsListener.itemPositions.value;
+    if (positions.isEmpty) return;
+    final firstVisible = positions
+        .where((p) => p.itemTrailingEdge > 0)
+        .fold<ItemPosition?>(null, (best, cur) {
+      if (best == null || cur.index < best.index) return cur;
+      return best;
+    });
+    if (firstVisible == null) return;
+    final ayahIdx = (firstVisible.index - 1).clamp(0, _ayahs.length - 1);
+    final juz = _ayahs[ayahIdx].juz;
+    if (juz != _visibleJuz) {
+      setState(() => _visibleJuz = juz);
+    }
+  }
+
+  @override
   void dispose() {
+    _itemPositionsListener.itemPositions.removeListener(_onVisibleItemsChanged);
+    _highlightTimer?.cancel();
     _readingTimeTimer?.cancel();
     _autoScrollTimer?.cancel();
-    _scrollController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSurah(int surahNum, int targetAyah) async {
+  void _triggerHighlight(int ayahNumber) {
+    _highlightTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _highlightedAyahNumber = ayahNumber);
+    _highlightTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) {
+        setState(() => _highlightedAyahNumber = null);
+      }
+    });
+  }
+
+  void _jumpToIndexWhenReady(
+    int targetIndex, {
+    int retriesLeft = 10,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_itemScrollController.isAttached) {
+        _itemScrollController.jumpTo(
+          index: targetIndex,
+          alignment: targetIndex == 0 ? 0.0 : 0.08,
+        );
+      } else if (retriesLeft > 0) {
+        Future.delayed(const Duration(milliseconds: 35), () {
+          if (mounted) {
+            _jumpToIndexWhenReady(targetIndex, retriesLeft: retriesLeft - 1);
+          }
+        });
+      }
+    });
+  }
+
+  Future<void> _applyNavigationTarget(QuranNavigationTarget rawTarget) async {
+    final target = BookmarkResolver.resolveTarget(
+      surahNumber: rawTarget.surahNumber,
+      ayahNumber: rawTarget.ayahNumber,
+      juzNumber: rawTarget.juzNumber,
+      mushafPage: rawTarget.mushafPage,
+      mode: rawTarget.mode,
+      bookmarkId: rawTarget.bookmarkId,
+      highlightTarget: rawTarget.highlightTarget,
+      wasRepaired: rawTarget.wasRepaired,
+      nonce: rawTarget.nonce,
+    );
+
+    if (target.wasRepaired && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'پرانی نشانی درست کر دی گئی: پارہ ${target.juzNumber} • آیت ${target.ayahNumber}',
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+
+    // If the same Surah is already loaded, jump immediately without reloading!
+    if (_loadedSurah == target.surahNumber && !_isLoading && _ayahs.isNotEmpty) {
+      final targetIndex = BookmarkResolver.resolveReaderListIndex(_ayahs, target);
+      setState(() => _visibleJuz = target.juzNumber);
+      _jumpToIndexWhenReady(targetIndex);
+      if (target.highlightTarget || target.ayahNumber > 1) {
+        _triggerHighlight(target.ayahNumber);
+      }
+      final meta = getSurahMeta(target.surahNumber);
+      context.read<AppState>().saveLastRead(LastReadPosition(
+            surahNumber: target.surahNumber,
+            ayahNumber: target.ayahNumber,
+            surahName: meta.nameAr,
+            juzNumber: target.juzNumber,
+          ));
+      return;
+    }
+
+    await _loadSurah(target);
+  }
+
+  Future<void> _loadSurah(QuranNavigationTarget target) async {
     setState(() {
       _isLoading = true;
       _error = null;
-      _loadedSurah = surahNum;
+      _loadedSurah = target.surahNumber;
+      _visibleJuz = target.juzNumber;
     });
     try {
-      final list = await QuranApiService.fetchSurah(surahNum);
+      final list = await QuranApiService.fetchSurah(target.surahNumber);
       if (!mounted) return;
+      final targetIndex = BookmarkResolver.resolveReaderListIndex(list, target);
+      final targetAyahObj = list.firstWhere(
+        (a) => a.numberInSurah == target.ayahNumber,
+        orElse: () => list.isNotEmpty
+            ? list.first
+            : Ayah(
+                number: 1,
+                numberInSurah: target.ayahNumber,
+                juz: target.juzNumber,
+                textArabic: '',
+                translationUr: '',
+                translationEn: '',
+              ),
+      );
+
       setState(() {
         _ayahs = list;
+        _initialScrollIndex = targetIndex;
+        _visibleJuz = targetAyahObj.juz;
         _isLoading = false;
       });
-      final meta = getSurahMeta(surahNum);
+
+      final meta = getSurahMeta(target.surahNumber);
       if (mounted) {
         context.read<AppState>().saveLastRead(LastReadPosition(
-              surahNumber: surahNum,
-              ayahNumber: targetAyah,
+              surahNumber: target.surahNumber,
+              ayahNumber: target.ayahNumber,
               surahName: meta.nameAr,
-              juzNumber: list.isNotEmpty ? list.first.juz : meta.juzStart,
+              juzNumber: targetAyahObj.juz,
             ));
       }
-      if (targetAyah > 1 && _scrollController.hasClients) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scrollController.hasClients) {
-            final approxOffset = (targetAyah - 1) * 190.0;
-            _scrollController.animateTo(
-              approxOffset.clamp(0.0, _scrollController.position.maxScrollExtent),
-              duration: const Duration(milliseconds: 450),
-              curve: Curves.easeOutCubic,
-            );
-          }
-        });
+
+      if (targetIndex > 0) {
+        _jumpToIndexWhenReady(targetIndex);
+      }
+      if (target.highlightTarget || target.ayahNumber > 1) {
+        _triggerHighlight(target.ayahNumber);
       }
     } catch (e) {
       if (!mounted) return;
@@ -100,16 +233,13 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     });
     _autoScrollTimer?.cancel();
     if (_isAutoScrolling) {
-      _autoScrollTimer = Timer.periodic(const Duration(milliseconds: 30), (_) {
-        if (!_scrollController.hasClients) return;
-        final max = _scrollController.position.maxScrollExtent;
-        final next = _scrollController.offset + (1.1 * _autoScrollSpeed);
-        if (next >= max) {
-          _autoScrollTimer?.cancel();
-          if (mounted) setState(() => _isAutoScrolling = false);
-        } else {
-          _scrollController.jumpTo(next);
-        }
+      _autoScrollTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+        if (!mounted || !_itemScrollController.isAttached) return;
+        _scrollOffsetController.animateScroll(
+          offset: 2.2 * _autoScrollSpeed,
+          duration: const Duration(milliseconds: 55),
+          curve: Curves.linear,
+        );
       });
     }
   }
@@ -120,16 +250,17 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
     final audio = context.watch<AudioPlayerService>();
     final settings = appState.settings;
     final cs = Theme.of(context).colorScheme;
+    final activeTarget = widget.target ?? appState.activeReaderTarget;
 
-    if (_loadedSurah != appState.activeSurahNumber ||
-        _lastNonce != appState.readerNavNonce) {
-      _lastNonce = appState.readerNavNonce;
+    if (_loadedSurah != activeTarget.surahNumber ||
+        _lastNonce != activeTarget.nonce) {
+      _lastNonce = activeTarget.nonce;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _loadSurah(appState.activeSurahNumber, appState.activeAyahNumber);
+        if (mounted) _applyNavigationTarget(activeTarget);
       });
     }
 
-    final meta = getSurahMeta(appState.activeSurahNumber);
+    final meta = getSurahMeta(activeTarget.surahNumber);
 
     return Stack(
       children: [
@@ -179,7 +310,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
-                            '${meta.isMeccan ? 'مکی' : 'مدنی'} • ${meta.numberOfAyahs} آیات • پارہ ${meta.juzStart}',
+                            '${meta.isMeccan ? 'مکی' : 'مدنی'} • ${meta.numberOfAyahs} آیات • پارہ $_visibleJuz',
                             style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
                           ),
                         ],
@@ -322,18 +453,23 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                                 Text(_error!, textAlign: TextAlign.center),
                                 const SizedBox(height: 12),
                                 FilledButton(
-                                  onPressed: () => _loadSurah(
-                                    appState.activeSurahNumber,
-                                    appState.activeAyahNumber,
-                                  ),
+                                  onPressed: () => _loadSurah(activeTarget),
                                   child: const Text('دوبارہ کوشش کریں'),
                                 ),
                               ],
                             ),
                           ),
                         )
-                      : ListView.builder(
-                          controller: _scrollController,
+                      : ScrollablePositionedList.builder(
+                          key: ValueKey<String>('surah_${_loadedSurah}_$_initialScrollIndex'),
+                          itemScrollController: _itemScrollController,
+                          scrollOffsetController: _scrollOffsetController,
+                          itemPositionsListener: _itemPositionsListener,
+                          initialScrollIndex: _initialScrollIndex.clamp(
+                            0,
+                            _ayahs.length,
+                          ),
+                          initialAlignment: _initialScrollIndex == 0 ? 0.0 : 0.08,
                           padding: EdgeInsets.fromLTRB(
                             14,
                             12,
@@ -433,24 +569,45 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                               ayah.numberInSurah,
                             );
 
-                            // Mushaf Paper Ayah Card
-                            final ayahCard = Container(
+                            final hideActions =
+                                appState.isFocusMode && appState.focusHideAyahActions;
+                            final isHighlighted =
+                                _highlightedAyahNumber == ayah.numberInSurah;
+
+                            // Mushaf Paper Ayah Card (single-tap toggles Focus Mode if enabled)
+                            final ayahCard = GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: appState.focusTapToToggle
+                                  ? () => appState.toggleFocusMode()
+                                  : null,
+                              child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 420),
+                              curve: Curves.easeOutCubic,
                               margin: const EdgeInsets.only(bottom: 12),
                               decoration: BoxDecoration(
-                                color: isDark ? AppColors.darkCard : AppColors.mushafPaper,
+                                color: isHighlighted
+                                    ? (isDark
+                                        ? const Color(0xFF103B30)
+                                        : const Color(0xFFE6F7F1))
+                                    : (isDark ? AppColors.darkCard : AppColors.mushafPaper),
                                 borderRadius: BorderRadius.circular(18),
                                 border: Border.all(
-                                  color: isPlayingThis
+                                  color: isHighlighted
                                       ? AppColors.gold
-                                      : (isDark
-                                          ? accent.withValues(alpha: 0.35)
-                                          : AppColors.mushafBorder),
-                                  width: isPlayingThis ? 2.0 : 1.15,
+                                      : isPlayingThis
+                                          ? AppColors.gold
+                                          : (isDark
+                                              ? accent.withValues(alpha: 0.35)
+                                              : AppColors.mushafBorder),
+                                  width: isHighlighted ? 2.4 : (isPlayingThis ? 2.0 : 1.15),
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-                                    blurRadius: 10,
+                                    color: isHighlighted
+                                        ? const Color(0xFF10B981).withValues(alpha: 0.32)
+                                        : Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+                                    blurRadius: isHighlighted ? 18 : 10,
+                                    spreadRadius: isHighlighted ? 1.5 : 0,
                                     offset: const Offset(0, 3),
                                   ),
                                 ],
@@ -506,88 +663,107 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                                           ),
                                         ],
                                         const Spacer(),
-                                        // Shining Vibrant Action Buttons (No Dull Icons!)
-                                        _ShiningActionIcon(
-                                          icon: isPlayingThis
-                                              ? Icons.pause_rounded
-                                              : Icons.play_arrow_rounded,
-                                          color: isPlayingThis
-                                              ? const Color(0xFFD97706)
-                                              : const Color(0xFF059669),
-                                          filled: isPlayingThis,
-                                          tooltip: 'تلاوت سنیں',
-                                          onTap: () {
-                                            if (isPlayingThis) {
-                                              audio.togglePlay();
-                                            } else {
-                                              audio.playAyah(
-                                                meta.number,
-                                                ayah.numberInSurah,
-                                                reciterId: settings.reciterId,
-                                              );
-                                            }
-                                          },
-                                        ),
-                                        const SizedBox(width: 6),
-                                        _ShiningActionIcon(
-                                          icon: Icons.bookmark_add_rounded,
-                                          color: const Color(0xFFD97706),
-                                          tooltip: 'پارہ ${ayah.juz} کی نشانی لگائیں',
-                                          onTap: () {
-                                            appState.saveSiparaMarker(
-                                              juzNumber: ayah.juz,
-                                              surahNumber: meta.number,
-                                              surahName: meta.nameAr,
-                                              ayahNumber: ayah.numberInSurah,
-                                              label: 'روزانہ تلاوت',
-                                              color: 'gold',
-                                            );
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  'پارہ ${ayah.juz} کی نشانی محفوظ ہو گئی (آیت ${ayah.numberInSurah})',
-                                                ),
-                                                behavior: SnackBarBehavior.floating,
+                                        // Shining Vibrant Action Buttons (smoothly hidden in Khushoo / Focus Mode)
+                                        AnimatedSlide(
+                                          duration: const Duration(milliseconds: 220),
+                                          curve: Curves.easeInOutCubic,
+                                          offset: hideActions
+                                              ? const Offset(0, -0.45)
+                                              : Offset.zero,
+                                          child: AnimatedOpacity(
+                                            duration: const Duration(milliseconds: 200),
+                                            opacity: hideActions ? 0.0 : 1.0,
+                                            child: IgnorePointer(
+                                              ignoring: hideActions,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  _ShiningActionIcon(
+                                                    icon: isPlayingThis
+                                                        ? Icons.pause_rounded
+                                                        : Icons.play_arrow_rounded,
+                                                    color: isPlayingThis
+                                                        ? const Color(0xFFD97706)
+                                                        : const Color(0xFF059669),
+                                                    filled: isPlayingThis,
+                                                    tooltip: 'تلاوت سنیں',
+                                                    onTap: () {
+                                                      if (isPlayingThis) {
+                                                        audio.togglePlay();
+                                                      } else {
+                                                        audio.playAyah(
+                                                          meta.number,
+                                                          ayah.numberInSurah,
+                                                          reciterId: settings.reciterId,
+                                                        );
+                                                      }
+                                                    },
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  _ShiningActionIcon(
+                                                    icon: Icons.bookmark_add_rounded,
+                                                    color: const Color(0xFFD97706),
+                                                    tooltip: 'پارہ ${ayah.juz} کی نشانی لگائیں',
+                                                    onTap: () {
+                                                      appState.saveSiparaMarker(
+                                                        juzNumber: ayah.juz,
+                                                        surahNumber: meta.number,
+                                                        surahName: meta.nameAr,
+                                                        ayahNumber: ayah.numberInSurah,
+                                                        label: 'روزانہ تلاوت',
+                                                        color: 'gold',
+                                                      );
+                                                      ScaffoldMessenger.of(context).showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            'پارہ ${ayah.juz} کی نشانی محفوظ ہو گئی (آیت ${ayah.numberInSurah})',
+                                                          ),
+                                                          behavior: SnackBarBehavior.floating,
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  _ShiningActionIcon(
+                                                    icon: isFav
+                                                        ? Icons.favorite_rounded
+                                                        : Icons.favorite_border_rounded,
+                                                    color: const Color(0xFFE11D48),
+                                                    filled: isFav,
+                                                    tooltip: 'پسندیدہ',
+                                                    onTap: () {
+                                                      appState.toggleFavoriteAyah(FavoriteAyah(
+                                                        surahNumber: meta.number,
+                                                        ayahNumber: ayah.numberInSurah,
+                                                        surahName: meta.nameAr,
+                                                        snippet: ayah.translationUr.isNotEmpty
+                                                            ? ayah.translationUr
+                                                            : ayah.textArabic,
+                                                      ));
+                                                    },
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  _ShiningActionIcon(
+                                                    icon: Icons.copy_rounded,
+                                                    color: const Color(0xFF0284C7),
+                                                    tooltip: 'کاپی کریں',
+                                                    onTap: () {
+                                                      Clipboard.setData(ClipboardData(
+                                                        text:
+                                                            '${ayah.textArabic}\n${ayah.translationUr}\n— سورۃ ${meta.nameAr} (${meta.number}:${ayah.numberInSurah})',
+                                                      ));
+                                                      ScaffoldMessenger.of(context).showSnackBar(
+                                                        const SnackBar(
+                                                          content: Text('آیت کاپی ہو گئی'),
+                                                          behavior: SnackBarBehavior.floating,
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
+                                                ],
                                               ),
-                                            );
-                                          },
-                                        ),
-                                        const SizedBox(width: 6),
-                                        _ShiningActionIcon(
-                                          icon: isFav
-                                              ? Icons.favorite_rounded
-                                              : Icons.favorite_border_rounded,
-                                          color: const Color(0xFFE11D48),
-                                          filled: isFav,
-                                          tooltip: 'پسندیدہ',
-                                          onTap: () {
-                                            appState.toggleFavoriteAyah(FavoriteAyah(
-                                              surahNumber: meta.number,
-                                              ayahNumber: ayah.numberInSurah,
-                                              surahName: meta.nameAr,
-                                              snippet: ayah.translationUr.isNotEmpty
-                                                  ? ayah.translationUr
-                                                  : ayah.textArabic,
-                                            ));
-                                          },
-                                        ),
-                                        const SizedBox(width: 6),
-                                        _ShiningActionIcon(
-                                          icon: Icons.copy_rounded,
-                                          color: const Color(0xFF0284C7),
-                                          tooltip: 'کاپی کریں',
-                                          onTap: () {
-                                            Clipboard.setData(ClipboardData(
-                                              text:
-                                                  '${ayah.textArabic}\n${ayah.translationUr}\n— سورۃ ${meta.nameAr} (${meta.number}:${ayah.numberInSurah})',
-                                            ));
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(
-                                                content: Text('آیت کاپی ہو گئی'),
-                                                behavior: SnackBarBehavior.floating,
-                                              ),
-                                            );
-                                          },
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -635,6 +811,7 @@ class _QuranReaderScreenState extends State<QuranReaderScreen> {
                                     ],
                                   ],
                                 ),
+                              ),
                               ),
                             );
 

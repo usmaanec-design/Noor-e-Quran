@@ -18,7 +18,9 @@ object NotificationScheduler {
     const val KEY_ALARMS_JSON = "scheduled_alarms_json_v1"
 
     const val CHANNEL_AUDIO = "noor_audio_channel"
-    const val CHANNEL_ADHAN = "noor_adhan_channel_v2"
+    const val CHANNEL_ADHAN = "normal_azan_channel"
+    const val CHANNEL_FAJR_ADHAN = "fajr_azan_channel"
+    const val CHANNEL_NORMAL_ADHAN = "normal_azan_channel"
     const val CHANNEL_GENERAL_CLICK = "noor_general_click_channel_v2"
 
     private const val MIN_ALARM_ID = 9000
@@ -55,17 +57,49 @@ object NotificationScheduler {
         }
         nm.createNotificationChannel(generalCh)
 
-        // Azan channel (high priority, lockscreen visible; actual Azan audio plays via MediaPlayer)
-        val adhanCh = NotificationChannel(
-            CHANNEL_ADHAN,
-            "اذان الارم (Azan Alerts)",
+        val alarmAudioAttr = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        // Resolve optional res/raw/azan_fajr.mp3 and res/raw/azan_normal.mp3 safely
+        val fajrRawId = context.resources.getIdentifier("azan_fajr", "raw", context.packageName)
+        val normalRawId = context.resources.getIdentifier("azan_normal", "raw", context.packageName)
+
+        val fajrSoundUri = if (fajrRawId != 0) {
+            Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/$fajrRawId")
+        } else {
+            clickUri
+        }
+        val normalSoundUri = if (normalRawId != 0) {
+            Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/$normalRawId")
+        } else {
+            clickUri
+        }
+
+        // Dedicated Fajr Azan Channel ("As-salatu Khayrun Minan-Nawm")
+        val fajrCh = NotificationChannel(
+            CHANNEL_FAJR_ADHAN,
+            "فجر اذان (Fajr Azan — الصلوٰۃ خیر من النوم)",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "پانچ وقت کی نمازوں کے اوقات پر اذان اور اطلاع"
+            description = "نمازِ فجر کی خصوصی اذان (الصَّلَاةُ خَيْرٌ مِنَ النَّوْمِ)"
             enableVibration(true)
-            setSound(clickUri, clickAudioAttr)
+            setSound(fajrSoundUri, alarmAudioAttr)
         }
-        nm.createNotificationChannel(adhanCh)
+        nm.createNotificationChannel(fajrCh)
+
+        // Standard Azan Channel (Dhuhr, Asr, Maghrib, Isha)
+        val normalCh = NotificationChannel(
+            CHANNEL_NORMAL_ADHAN,
+            "اذان الارم (Dhuhr, Asr, Maghrib, Isha)",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "ظہر، عصر، مغرب اور عشاء کے اوقات پر اذان اور اطلاع"
+            enableVibration(true)
+            setSound(normalSoundUri, alarmAudioAttr)
+        }
+        nm.createNotificationChannel(normalCh)
     }
 
     fun scheduleAll(context: Context, alarmsJson: String) {
@@ -141,6 +175,9 @@ object NotificationScheduler {
             putExtra(NotificationAlarmReceiver.EXTRA_BODY, obj.optString("body", ""))
             putExtra(NotificationAlarmReceiver.EXTRA_PRAYER_KEY, obj.optString("prayerKey", ""))
             putExtra(NotificationAlarmReceiver.EXTRA_PRAYER_NAME_UR, obj.optString("prayerNameUr", ""))
+            putExtra(NotificationAlarmReceiver.EXTRA_IS_FAJR, obj.optBoolean("isFajr", false))
+            putExtra(NotificationAlarmReceiver.EXTRA_CHANNEL_ID, obj.optString("channelId", CHANNEL_NORMAL_ADHAN))
+            putExtra(NotificationAlarmReceiver.EXTRA_ADHAN_ASSET, obj.optString("adhanAsset", ""))
             putExtra(NotificationAlarmReceiver.EXTRA_ADHAN_URL, obj.optString("adhanUrl", ""))
             putExtra(NotificationAlarmReceiver.EXTRA_ADHAN_LENGTH, obj.optString("adhanLength", "full"))
         }

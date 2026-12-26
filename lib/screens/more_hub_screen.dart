@@ -12,9 +12,12 @@ import '../services/app_state.dart';
 import '../services/audio_player_service.dart';
 import '../services/quran_api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/animated_daily_ayah_card.dart';
 import '../widgets/luxury_ui.dart';
 import '../widgets/tajweed_text.dart';
+import 'qibla_compass_screen.dart';
 import 'settings_screen.dart';
+import 'tasbeeh_counter_screen.dart';
 
 class MoreHubScreen extends StatelessWidget {
   const MoreHubScreen({super.key});
@@ -63,9 +66,11 @@ class MoreHubScreen extends StatelessWidget {
       ),
       (
         title: 'تسبیح کاؤنٹر',
-        sub: 'دانوں والی و ڈیجیٹل تسبیح',
+        sub: 'دل کی تسبیح، دانوں والی و ڈیجیٹل',
         asset: 'assets/icons/icon_tasbeeh.png',
-        onTap: () => _push(context, 'تسبیح کاؤنٹر', const _TasbeehView()),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const TasbeehCounterScreen()),
+        ),
       ),
       (
         title: 'اسماء اللہ و نبی ﷺ',
@@ -87,9 +92,11 @@ class MoreHubScreen extends StatelessWidget {
       ),
       (
         title: 'قبلہ رخ کمپاس',
-        sub: 'کعبہ کی درست سمت',
+        sub: 'ریئل ٹائم GPS اور میگنیٹومیٹر کمپاس',
         asset: 'assets/icons/icon_qibla.jpg',
-        onTap: () => _push(context, 'قبلہ رخ کمپاس', const _QiblaView()),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const QiblaCompassScreen()),
+        ),
       ),
       (
         title: '۶ کلمے',
@@ -120,6 +127,21 @@ class MoreHubScreen extends StatelessWidget {
         sub: 'PKR نصاب و حساب',
         asset: 'assets/icons/icon_zakat.png',
         onTap: () => _push(context, 'زکوٰۃ کیلکولیٹر', const _ZakatView()),
+      ),
+      (
+        title: 'ایپ شیئر کریں',
+        sub: 'شیئر کریں اور ثواب کمائیں',
+        asset: 'assets/icons/icon_contact.png',
+        onTap: () => _push(
+          context,
+          'ایپ شیئر کریں اور ثواب کمائیں',
+          ListView(
+            padding: const EdgeInsets.all(18),
+            children: [
+              ShareAppSawabCard(accent: accent),
+            ],
+          ),
+        ),
       ),
       (
         title: 'ہماری اصلاح و رابطہ',

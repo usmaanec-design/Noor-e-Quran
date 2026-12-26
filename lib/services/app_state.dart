@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/quran_metadata.dart';
 import '../models/quran_models.dart';
+import 'bookmark_resolver.dart';
 import 'notification_sync_service.dart';
 
 class AppState extends ChangeNotifier {
@@ -16,6 +19,15 @@ class AppState extends ChangeNotifier {
   static const _kTasbeehLifetimeKey = 'noor_flutter_tasbeeh_lifetime_v1';
   static const _kTasbeehTargetKey = 'noor_flutter_tasbeeh_target_v1';
   static const _kTasbeehDhikrKey = 'noor_flutter_tasbeeh_dhikr_v1';
+  static const _kTasbeehCustomListKey = 'noor_flutter_tasbeeh_custom_list_v1';
+  static const _kTasbeehHistoryKey = 'noor_flutter_tasbeeh_history_v1';
+  static const _kTasbeehSoundKey = 'noor_flutter_tasbeeh_sound_v1';
+  static const _kFocusBtnVisibleKey = 'noor_flutter_focus_btn_visible_v1';
+  static const _kFocusTapToggleKey = 'noor_flutter_focus_tap_toggle_v1';
+  static const _kFocusHideAyahIconsKey = 'noor_flutter_focus_hide_ayah_icons_v1';
+  static const _kFocusRememberPosKey = 'noor_flutter_focus_remember_pos_v1';
+  static const _kFocusBtnRightKey = 'noor_flutter_focus_btn_right_v1';
+  static const _kFocusBtnYKey = 'noor_flutter_focus_btn_y_v1';
   static const _kDownloadedSurahsKey = 'noor_flutter_downloaded_surahs_v1';
   static const _kCommunityDuasKey = 'noor_flutter_community_duas_v1';
   static const _kUsmanAmeenCountKey = 'noor_flutter_usman_ameen_v1';
@@ -34,6 +46,17 @@ class AppState extends ChangeNotifier {
   int _tasbeehLifetime = 0;
   int _tasbeehTarget = 33;
   int _tasbeehDhikrIndex = 0;
+  bool _tasbeehSoundEnabled = true;
+  List<Map<String, dynamic>> _customTasbeehs = [];
+  List<Map<String, dynamic>> _tasbeehHistory = [];
+  // Khushoo / Focus Mode state & preferences
+  bool _isFocusMode = false;
+  bool _focusButtonVisible = true;
+  bool _focusTapToToggle = true;
+  bool _focusHideAyahActions = true;
+  bool _focusRememberPosition = true;
+  bool _focusButtonOnRight = true;
+  double _focusButtonYFraction = 0.72;
   Set<int> _downloadedSurahs = {};
   List<Map<String, dynamic>> _communityDuas = [];
   int _usmanAmeenCount = 128;
@@ -52,6 +75,12 @@ class AppState extends ChangeNotifier {
   int _activeSurahNumber = 1;
   int _activeAyahNumber = 1;
   int _readerNavNonce = 0;
+  QuranNavigationTarget _activeReaderTarget = const QuranNavigationTarget(
+    surahNumber: 1,
+    ayahNumber: 1,
+    juzNumber: 1,
+  );
+  int _repairedLegacyBookmarksCount = 0;
 
   AppSettings get settings => _settings;
   List<SiparaMarker> get siparaMarkers => List.unmodifiable(_siparaMarkers);
@@ -63,6 +92,16 @@ class AppState extends ChangeNotifier {
   int get tasbeehLifetime => _tasbeehLifetime;
   int get tasbeehTarget => _tasbeehTarget;
   int get tasbeehDhikrIndex => _tasbeehDhikrIndex;
+  bool get tasbeehSoundEnabled => _tasbeehSoundEnabled;
+  List<Map<String, dynamic>> get customTasbeehs => List.unmodifiable(_customTasbeehs);
+  List<Map<String, dynamic>> get tasbeehHistory => List.unmodifiable(_tasbeehHistory);
+  bool get isFocusMode => _isFocusMode;
+  bool get focusButtonVisible => _focusButtonVisible;
+  bool get focusTapToToggle => _focusTapToToggle;
+  bool get focusHideAyahActions => _focusHideAyahActions;
+  bool get focusRememberPosition => _focusRememberPosition;
+  bool get focusButtonOnRight => _focusButtonOnRight;
+  double get focusButtonYFraction => _focusButtonYFraction;
   Set<int> get downloadedSurahs => Set.unmodifiable(_downloadedSurahs);
   List<Map<String, dynamic>> get communityDuas => List.unmodifiable(_communityDuas);
   int get usmanAmeenCount => _usmanAmeenCount;
@@ -74,6 +113,8 @@ class AppState extends ChangeNotifier {
   int get activeSurahNumber => _activeSurahNumber;
   int get activeAyahNumber => _activeAyahNumber;
   int get readerNavNonce => _readerNavNonce;
+  QuranNavigationTarget get activeReaderTarget => _activeReaderTarget;
+  int get repairedLegacyBookmarksCount => _repairedLegacyBookmarksCount;
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
@@ -98,9 +139,25 @@ class AppState extends ChangeNotifier {
       final rawMarkers = p.getString(_kMarkersKey);
       if (rawMarkers != null) {
         final list = jsonDecode(rawMarkers) as List;
-        _siparaMarkers = list
-            .map((e) => SiparaMarker.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+        int repairedCount = 0;
+        final migrated = <SiparaMarker>[];
+        for (final item in list) {
+          if (item is Map) {
+            final res = BookmarkResolver.validateAndRepairJson(
+              Map<String, dynamic>.from(item),
+            );
+            migrated.add(res.marker);
+            if (res.repaired) repairedCount++;
+          }
+        }
+        _siparaMarkers = migrated;
+        _repairedLegacyBookmarksCount = repairedCount;
+        if (repairedCount > 0) {
+          p.setString(
+            _kMarkersKey,
+            jsonEncode(_siparaMarkers.map((m) => m.toJson()).toList()),
+          );
+        }
       }
     } catch (_) {}
 
@@ -134,6 +191,11 @@ class AppState extends ChangeNotifier {
         _lastRead = LastReadPosition.fromJson(jsonDecode(rawLast));
         _activeSurahNumber = _lastRead.surahNumber;
         _activeAyahNumber = _lastRead.ayahNumber;
+        _activeReaderTarget = BookmarkResolver.resolveTarget(
+          surahNumber: _lastRead.surahNumber,
+          ayahNumber: _lastRead.ayahNumber,
+          juzNumber: _lastRead.juzNumber,
+        );
       }
     } catch (_) {}
 
@@ -152,6 +214,32 @@ class AppState extends ChangeNotifier {
     _tasbeehLifetime = p.getInt(_kTasbeehLifetimeKey) ?? 0;
     _tasbeehTarget = p.getInt(_kTasbeehTargetKey) ?? 33;
     _tasbeehDhikrIndex = p.getInt(_kTasbeehDhikrKey) ?? 0;
+    _tasbeehSoundEnabled = p.getBool(_kTasbeehSoundKey) ?? true;
+    _focusButtonVisible = p.getBool(_kFocusBtnVisibleKey) ?? true;
+    _focusTapToToggle = p.getBool(_kFocusTapToggleKey) ?? true;
+    _focusHideAyahActions = p.getBool(_kFocusHideAyahIconsKey) ?? true;
+    _focusRememberPosition = p.getBool(_kFocusRememberPosKey) ?? true;
+    _focusButtonOnRight = p.getBool(_kFocusBtnRightKey) ?? true;
+    _focusButtonYFraction =
+        (p.getDouble(_kFocusBtnYKey) ?? 0.72).clamp(0.12, 0.88);
+    try {
+      final rawCustom = p.getString(_kTasbeehCustomListKey);
+      if (rawCustom != null) {
+        final decoded = jsonDecode(rawCustom) as List;
+        _customTasbeehs = decoded
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+    } catch (_) {}
+    try {
+      final rawHistory = p.getString(_kTasbeehHistoryKey);
+      if (rawHistory != null) {
+        final decoded = jsonDecode(rawHistory) as List;
+        _tasbeehHistory = decoded
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+    } catch (_) {}
     final rawDl = p.getStringList(_kDownloadedSurahsKey);
     if (rawDl != null) {
       _downloadedSurahs = rawDl.map(int.parse).toSet();
@@ -188,12 +276,58 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void openSurahAyah(int surahNumber, {int ayahNumber = 1}) {
-    _activeSurahNumber = surahNumber.clamp(1, 114);
-    _activeAyahNumber = ayahNumber < 1 ? 1 : ayahNumber;
+  void openSurahAyah(
+    int surahNumber, {
+    int ayahNumber = 1,
+    int? juzNumber,
+    int? mushafPage,
+    String mode = 'surah',
+    String? bookmarkId,
+    bool highlightTarget = false,
+  }) {
     _readerNavNonce++;
+    final target = BookmarkResolver.resolveTarget(
+      surahNumber: surahNumber,
+      ayahNumber: ayahNumber,
+      juzNumber: juzNumber,
+      mushafPage: mushafPage,
+      mode: mode,
+      bookmarkId: bookmarkId,
+      highlightTarget: highlightTarget,
+      nonce: _readerNavNonce,
+    );
+    _activeSurahNumber = target.surahNumber;
+    _activeAyahNumber = target.ayahNumber;
+    _activeReaderTarget = target;
     _selectedTabIndex = 1; // Quran Reader tab
     notifyListeners();
+  }
+
+  /// Opens a saved bookmark directly via canonical [QuranNavigationTarget].
+  void openBookmark(SiparaMarker marker) {
+    _readerNavNonce++;
+    final repaired = BookmarkResolver.validateAndRepairJson(marker.toJson());
+    final canonical = repaired.marker;
+    final target = BookmarkResolver.resolveTarget(
+      surahNumber: canonical.surahNumber,
+      ayahNumber: canonical.ayahNumber,
+      juzNumber: canonical.juzNumber,
+      mushafPage: canonical.mushafPage,
+      mode: canonical.mode,
+      bookmarkId: canonical.id,
+      highlightTarget: true,
+      wasRepaired: repaired.repaired,
+      nonce: _readerNavNonce,
+    );
+    _activeSurahNumber = target.surahNumber;
+    _activeAyahNumber = target.ayahNumber;
+    _activeReaderTarget = target;
+    _selectedTabIndex = 1;
+    notifyListeners();
+  }
+
+  void clearRepairedBookmarksFlag() {
+    _repairedLegacyBookmarksCount = 0;
   }
 
   Future<void> updateSettings(AppSettings next) async {
@@ -214,24 +348,44 @@ class AppState extends ChangeNotifier {
   List<SiparaMarker> markersForJuz(int juzNumber) =>
       _siparaMarkers.where((m) => m.juzNumber == juzNumber).toList();
 
-  Future<void> saveSiparaMarker({
+  Future<SiparaMarker> saveSiparaMarker({
     String? id,
     required int juzNumber,
     required int surahNumber,
     required String surahName,
     required int ayahNumber,
+    int? mushafPage,
+    String mode = 'surah',
     required String label,
     required String color,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final marker = SiparaMarker(
-      id: id ?? 'm_${juzNumber}_$now',
-      juzNumber: juzNumber,
+    final resolved = BookmarkResolver.resolveTarget(
       surahNumber: surahNumber,
-      surahName: surahName,
       ayahNumber: ayahNumber,
+      juzNumber: juzNumber,
+      mushafPage: mushafPage,
+      mode: mode,
+    );
+    final meta = getSurahMeta(resolved.surahNumber);
+    final existingIdx = id != null
+        ? _siparaMarkers.indexWhere((m) => m.id == id)
+        : -1;
+    final createdAt = existingIdx >= 0
+        ? _siparaMarkers[existingIdx].createdAt
+        : now;
+
+    final marker = SiparaMarker(
+      id: id ?? 'm_${resolved.juzNumber}_${resolved.surahNumber}_${resolved.ayahNumber}_$now',
+      juzNumber: resolved.juzNumber,
+      surahNumber: resolved.surahNumber,
+      surahName: surahName.trim().isEmpty ? meta.nameAr : surahName.trim(),
+      ayahNumber: resolved.ayahNumber,
+      mushafPage: resolved.mushafPage,
+      mode: resolved.mode,
       label: label.trim().isEmpty ? 'روزانہ تلاوت' : label.trim(),
       color: color,
+      createdAt: createdAt,
       updatedAt: now,
     );
     final idx = _siparaMarkers.indexWhere((m) => m.id == marker.id);
@@ -245,6 +399,7 @@ class AppState extends ChangeNotifier {
       _kMarkersKey,
       jsonEncode(_siparaMarkers.map((m) => m.toJson()).toList()),
     );
+    return marker;
   }
 
   Future<void> deleteSiparaMarker(String id) async {
@@ -375,13 +530,29 @@ class AppState extends ChangeNotifier {
   }
 
   // Tasbeeh Counter
-  Future<void> incrementTasbeeh() async {
+  Future<bool> incrementTasbeeh({bool stopAtTarget = false}) async {
+    if (stopAtTarget && _tasbeehCount >= _tasbeehTarget) {
+      return false;
+    }
     _tasbeehCount++;
     _tasbeehLifetime++;
-    if (_tasbeehCount > _tasbeehTarget) _tasbeehCount = 1;
+    bool reachedTarget = false;
+    if (stopAtTarget) {
+      if (_tasbeehCount >= _tasbeehTarget) {
+        _tasbeehCount = _tasbeehTarget;
+        reachedTarget = true;
+      }
+    } else {
+      if (_tasbeehCount == _tasbeehTarget) {
+        reachedTarget = true;
+      } else if (_tasbeehCount > _tasbeehTarget) {
+        _tasbeehCount = 1;
+      }
+    }
     notifyListeners();
     await _prefs?.setInt(_kTasbeehCountKey, _tasbeehCount);
     await _prefs?.setInt(_kTasbeehLifetimeKey, _tasbeehLifetime);
+    return reachedTarget;
   }
 
   Future<void> resetTasbeeh() async {
@@ -391,18 +562,155 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setTasbeehTarget(int target) async {
-    _tasbeehTarget = target;
-    if (_tasbeehCount > target) _tasbeehCount = 0;
+    final safeTarget = target.clamp(1, 100000);
+    _tasbeehTarget = safeTarget;
+    if (_tasbeehCount > safeTarget) _tasbeehCount = safeTarget;
     notifyListeners();
-    await _prefs?.setInt(_kTasbeehTargetKey, target);
+    await _prefs?.setInt(_kTasbeehTargetKey, safeTarget);
+    await _prefs?.setInt(_kTasbeehCountKey, _tasbeehCount);
   }
 
-  Future<void> setTasbeehDhikr(int index) async {
+  Future<void> setTasbeehDhikr(int index, {int? targetOverride}) async {
     _tasbeehDhikrIndex = index;
     _tasbeehCount = 0;
+    if (targetOverride != null && targetOverride > 0) {
+      _tasbeehTarget = targetOverride.clamp(1, 100000);
+      await _prefs?.setInt(_kTasbeehTargetKey, _tasbeehTarget);
+    }
     notifyListeners();
     await _prefs?.setInt(_kTasbeehDhikrKey, index);
     await _prefs?.setInt(_kTasbeehCountKey, 0);
+  }
+
+  Future<void> setTasbeehSoundEnabled(bool enabled) async {
+    _tasbeehSoundEnabled = enabled;
+    notifyListeners();
+    await _prefs?.setBool(_kTasbeehSoundKey, enabled);
+  }
+
+  Future<void> addCustomTasbeeh({
+    required String title,
+    String subtitle = '',
+    int target = 33,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) return;
+    final entry = <String, dynamic>{
+      'id': 'ct_${DateTime.now().millisecondsSinceEpoch}',
+      'title': cleanTitle,
+      'subtitle': subtitle.trim(),
+      'target': target.clamp(1, 100000),
+      'createdAt': DateTime.now().millisecondsSinceEpoch,
+    };
+    _customTasbeehs.add(entry);
+    notifyListeners();
+    await _prefs?.setString(_kTasbeehCustomListKey, jsonEncode(_customTasbeehs));
+  }
+
+  Future<void> deleteCustomTasbeeh(String id) async {
+    _customTasbeehs.removeWhere((e) => e['id'] == id);
+    notifyListeners();
+    await _prefs?.setString(_kTasbeehCustomListKey, jsonEncode(_customTasbeehs));
+  }
+
+  Future<void> addTasbeehHistory({
+    required String zikr,
+    required int count,
+    required int target,
+    required bool completed,
+  }) async {
+    if (count <= 0) return;
+    final entry = <String, dynamic>{
+      'id': 'th_${DateTime.now().millisecondsSinceEpoch}',
+      'zikr': zikr,
+      'count': count,
+      'target': target,
+      'completed': completed,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+    };
+    _tasbeehHistory.insert(0, entry);
+    if (_tasbeehHistory.length > 200) {
+      _tasbeehHistory = _tasbeehHistory.sublist(0, 200);
+    }
+    notifyListeners();
+    await _prefs?.setString(_kTasbeehHistoryKey, jsonEncode(_tasbeehHistory));
+  }
+
+  Future<void> deleteTasbeehHistory(String id) async {
+    _tasbeehHistory.removeWhere((e) => e['id'] == id);
+    notifyListeners();
+    await _prefs?.setString(_kTasbeehHistoryKey, jsonEncode(_tasbeehHistory));
+  }
+
+  Future<void> clearTasbeehHistory() async {
+    _tasbeehHistory.clear();
+    notifyListeners();
+    await _prefs?.setString(_kTasbeehHistoryKey, jsonEncode(_tasbeehHistory));
+  }
+
+  // Khushoo / Focus Mode Controls
+  Future<void> setFocusMode(bool enabled) async {
+    if (_isFocusMode == enabled) return;
+    _isFocusMode = enabled;
+    notifyListeners();
+    if (!kIsWeb) {
+      try {
+        await SystemChrome.setEnabledSystemUIMode(
+          enabled ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+        );
+      } catch (_) {}
+    }
+  }
+
+  Future<void> toggleFocusMode() => setFocusMode(!_isFocusMode);
+
+  Future<void> setFocusButtonVisible(bool visible) async {
+    _focusButtonVisible = visible;
+    if (!visible && _isFocusMode) {
+      await setFocusMode(false);
+    } else {
+      notifyListeners();
+    }
+    await _prefs?.setBool(_kFocusBtnVisibleKey, visible);
+  }
+
+  Future<void> setFocusTapToToggle(bool enabled) async {
+    _focusTapToToggle = enabled;
+    notifyListeners();
+    await _prefs?.setBool(_kFocusTapToggleKey, enabled);
+  }
+
+  Future<void> setFocusHideAyahActions(bool hide) async {
+    _focusHideAyahActions = hide;
+    notifyListeners();
+    await _prefs?.setBool(_kFocusHideAyahIconsKey, hide);
+  }
+
+  Future<void> setFocusRememberPosition(bool remember) async {
+    _focusRememberPosition = remember;
+    notifyListeners();
+    await _prefs?.setBool(_kFocusRememberPosKey, remember);
+  }
+
+  Future<void> saveFocusButtonPosition({
+    required bool onRightEdge,
+    required double yFraction,
+  }) async {
+    _focusButtonOnRight = onRightEdge;
+    _focusButtonYFraction = yFraction.clamp(0.12, 0.88);
+    notifyListeners();
+    if (_focusRememberPosition) {
+      await _prefs?.setBool(_kFocusBtnRightKey, _focusButtonOnRight);
+      await _prefs?.setDouble(_kFocusBtnYKey, _focusButtonYFraction);
+    }
+  }
+
+  Future<void> resetFocusButtonPosition() async {
+    _focusButtonOnRight = true;
+    _focusButtonYFraction = 0.72;
+    notifyListeners();
+    await _prefs?.setBool(_kFocusBtnRightKey, true);
+    await _prefs?.setDouble(_kFocusBtnYKey, 0.72);
   }
 
   // Offline Surah Cache Tracking

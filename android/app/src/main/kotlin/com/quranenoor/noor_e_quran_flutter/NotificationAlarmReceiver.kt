@@ -23,6 +23,9 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_BODY = "alarm_body"
         const val EXTRA_PRAYER_KEY = "prayer_key"
         const val EXTRA_PRAYER_NAME_UR = "prayer_name_ur"
+        const val EXTRA_IS_FAJR = "is_fajr"
+        const val EXTRA_CHANNEL_ID = "channel_id"
+        const val EXTRA_ADHAN_ASSET = "adhan_asset"
         const val EXTRA_ADHAN_URL = "adhan_url"
         const val EXTRA_ADHAN_LENGTH = "adhan_length"
 
@@ -50,28 +53,78 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        fun playAdhanNow(context: Context, adhanUrl: String, adhanLength: String) {
+        fun playAdhanNow(
+            context: Context,
+            adhanUrl: String,
+            adhanLength: String,
+            isFajr: Boolean = false,
+            adhanAsset: String = ""
+        ) {
             stopBackgroundAdhan()
-            if (adhanUrl.isBlank()) return
 
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+
+            fun attachCompletionAndStart(mp: MediaPlayer) {
+                mp.setVolume(1.0f, 1.0f)
+                mp.setOnCompletionListener { stopBackgroundAdhan() }
+                mp.start()
+                if (adhanLength == "half") {
+                    val r = Runnable { stopBackgroundAdhan() }
+                    stopRunnable = r
+                    mainHandler.postDelayed(r, 28_000L)
+                }
+                adhanPlayer = mp
+            }
+
+            // 1) Try local bundled Flutter asset: assets/audio/azan_fajr.mp3 or azan_normal.mp3
+            val assetPath = if (adhanAsset.isNotBlank()) {
+                adhanAsset
+            } else if (isFajr) {
+                "assets/audio/azan_fajr.mp3"
+            } else {
+                "assets/audio/azan_normal.mp3"
+            }
+            try {
+                val afd = context.assets.openFd("flutter_assets/$assetPath")
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(audioAttrs)
+                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    prepare()
+                }
+                attachCompletionAndStart(mp)
+                return
+            } catch (_: Exception) {}
+
+            // 2) Try Android res/raw/azan_fajr or res/raw/azan_normal
+            try {
+                val rawName = if (isFajr) "azan_fajr" else "azan_normal"
+                val rawId = context.resources.getIdentifier(rawName, "raw", context.packageName)
+                if (rawId != 0) {
+                    val afd = context.resources.openRawResourceFd(rawId)
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(audioAttrs)
+                        setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                        afd.close()
+                        prepare()
+                    }
+                    attachCompletionAndStart(mp)
+                    return
+                }
+            } catch (_: Exception) {}
+
+            // 3) Fallback to online stream URL (Fajr Special URL for Fajr, selected voice for others)
+            if (adhanUrl.isBlank()) return
             try {
                 val mp = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
+                    setAudioAttributes(audioAttrs)
                     setDataSource(adhanUrl)
                     setOnPreparedListener { player ->
                         try {
-                            player.setVolume(1.0f, 1.0f)
-                            player.start()
-                            if (adhanLength == "half") {
-                                val r = Runnable { stopBackgroundAdhan() }
-                                stopRunnable = r
-                                mainHandler.postDelayed(r, 28_000L)
-                            }
+                            attachCompletionAndStart(player)
                         } catch (_: Exception) {
                             stopBackgroundAdhan()
                         }
@@ -106,7 +159,9 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
             notifId: Int,
             prayerNameUr: String,
             adhanUrl: String,
-            adhanLength: String
+            adhanLength: String,
+            isFajr: Boolean = false,
+            adhanAsset: String = ""
         ) {
             NotificationScheduler.ensureChannels(context)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -133,13 +188,20 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
             )
 
             val lengthLabel = if (adhanLength == "half") "آدھی اذان" else "مکمل اذان"
-            val subtitle = if (adhanUrl.isBlank()) {
-                "نمازِ $prayerNameUr کا وقت ہو گیا ہے"
+            val fajrPrefix = if (isFajr) "الصَّلَاةُ خَيْرٌ مِنَ النَّوْمِ • " else ""
+            val subtitle = if (adhanUrl.isBlank() && adhanAsset.isBlank()) {
+                "${fajrPrefix}نمازِ $prayerNameUr کا وقت ہو گیا ہے"
             } else {
-                "نمازِ $prayerNameUr کا وقت ہو گیا ہے • $lengthLabel (بند کرنے کے لیے سلائیڈ یا بٹن دبائیں)"
+                "${fajrPrefix}نمازِ $prayerNameUr کا وقت ہو گیا ہے • $lengthLabel (بند کرنے کے لیے سلائیڈ یا بٹن دبائیں)"
             }
 
-            val builder = NotificationCompat.Builder(context, NotificationScheduler.CHANNEL_ADHAN)
+            val channelId = if (isFajr) {
+                NotificationScheduler.CHANNEL_FAJR_ADHAN
+            } else {
+                NotificationScheduler.CHANNEL_NORMAL_ADHAN
+            }
+
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("🕌 اذانِ $prayerNameUr — نورِ قرآن")
                 .setContentText(subtitle)
@@ -151,9 +213,9 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
                 .setContentIntent(openPending)
                 .setDeleteIntent(stopPending)
 
-            if (adhanUrl.isNotBlank()) {
+            if (adhanUrl.isNotBlank() || adhanAsset.isNotBlank()) {
                 builder.addAction(0, "🔇 اذان بند کریں", stopPending)
-                playAdhanNow(context, adhanUrl, adhanLength)
+                playAdhanNow(context, adhanUrl, adhanLength, isFajr, adhanAsset)
             }
 
             nm.notify(notifId, builder.build())
@@ -275,11 +337,21 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
                 val body = intent.getStringExtra(EXTRA_BODY) ?: ""
                 val prayerKey = intent.getStringExtra(EXTRA_PRAYER_KEY) ?: "Dhuhr"
                 val prayerNameUr = intent.getStringExtra(EXTRA_PRAYER_NAME_UR) ?: "نماز"
+                val isFajr = intent.getBooleanExtra(EXTRA_IS_FAJR, prayerKey.equals("Fajr", ignoreCase = true))
+                val adhanAsset = intent.getStringExtra(EXTRA_ADHAN_ASSET) ?: ""
                 val adhanUrl = intent.getStringExtra(EXTRA_ADHAN_URL) ?: ""
                 val adhanLength = intent.getStringExtra(EXTRA_ADHAN_LENGTH) ?: "full"
 
                 when (type) {
-                    "adhan" -> showAdhanNotification(context, id, prayerNameUr, adhanUrl, adhanLength)
+                    "adhan" -> showAdhanNotification(
+                        context,
+                        id,
+                        prayerNameUr,
+                        adhanUrl,
+                        adhanLength,
+                        isFajr,
+                        adhanAsset
+                    )
                     "prayer_check" -> showPrayerCheckNotification(context, id, prayerKey, prayerNameUr)
                     else -> showGeneralNotification(context, id, title, body)
                 }

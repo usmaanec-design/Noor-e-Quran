@@ -190,9 +190,19 @@ class MainActivity : FlutterActivity() {
                 }
                 "showTestAdhanNotification" -> {
                     val prayerNameUr = call.argument<String>("prayerNameUr") ?: "ظہر"
+                    val isFajr = call.argument<Boolean>("isFajr") ?: false
+                    val adhanAsset = call.argument<String>("adhanAsset") ?: ""
                     val adhanUrl = call.argument<String>("adhanUrl") ?: ""
                     val adhanLength = call.argument<String>("adhanLength") ?: "half"
-                    NotificationAlarmReceiver.showAdhanNotification(this, 78691, prayerNameUr, adhanUrl, adhanLength)
+                    NotificationAlarmReceiver.showAdhanNotification(
+                        this,
+                        if (isFajr) 78692 else 78691,
+                        prayerNameUr,
+                        adhanUrl,
+                        adhanLength,
+                        isFajr,
+                        adhanAsset
+                    )
                     result.success(true)
                 }
                 "stopBackgroundAdhan" -> {
@@ -226,6 +236,44 @@ class MainActivity : FlutterActivity() {
                         mp?.start()
                     } catch (_: Exception) {}
                     result.success(null)
+                }
+                "openExternalUrl" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    if (url.isNotBlank()) {
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                        } catch (_: Exception) {}
+                    }
+                    result.success(true)
+                }
+                "shareCardToWhatsApp" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    try {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                            setPackage("com.whatsapp")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        try {
+                            startActivity(sendIntent)
+                        } catch (_: Exception) {
+                            val fallback = Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                },
+                                "Share via"
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(fallback)
+                        }
+                    } catch (_: Exception) {}
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }

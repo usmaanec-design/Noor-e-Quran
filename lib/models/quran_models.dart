@@ -126,12 +126,15 @@ class AdhanVoice {
 
 class SiparaMarker {
   final String id;
-  final int juzNumber;
-  final int surahNumber;
+  final int juzNumber; // 1..30
+  final int surahNumber; // 1..114
   final String surahName;
-  final int ayahNumber;
+  final int ayahNumber; // 1..maxInSurah
+  final int? mushafPage; // optional 1..604
+  final String mode; // 'juz' | 'surah' | 'mushaf'
   final String label;
   final String color; // gold | emerald | rose | sky
+  final int createdAt;
   final int updatedAt;
 
   const SiparaMarker({
@@ -140,10 +143,40 @@ class SiparaMarker {
     required this.surahNumber,
     required this.surahName,
     required this.ayahNumber,
+    this.mushafPage,
+    this.mode = 'surah',
     required this.label,
     required this.color,
+    int? createdAt,
     required this.updatedAt,
-  });
+  }) : createdAt = createdAt ?? updatedAt;
+
+  SiparaMarker copyWith({
+    String? id,
+    int? juzNumber,
+    int? surahNumber,
+    String? surahName,
+    int? ayahNumber,
+    int? mushafPage,
+    String? mode,
+    String? label,
+    String? color,
+    int? createdAt,
+    int? updatedAt,
+  }) =>
+      SiparaMarker(
+        id: id ?? this.id,
+        juzNumber: juzNumber ?? this.juzNumber,
+        surahNumber: surahNumber ?? this.surahNumber,
+        surahName: surahName ?? this.surahName,
+        ayahNumber: ayahNumber ?? this.ayahNumber,
+        mushafPage: mushafPage ?? this.mushafPage,
+        mode: mode ?? this.mode,
+        label: label ?? this.label,
+        color: color ?? this.color,
+        createdAt: createdAt ?? this.createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -151,20 +184,84 @@ class SiparaMarker {
         'surahNumber': surahNumber,
         'surahName': surahName,
         'ayahNumber': ayahNumber,
+        if (mushafPage != null) 'mushafPage': mushafPage,
+        'mode': mode,
         'label': label,
         'color': color,
+        'createdAt': createdAt,
         'updatedAt': updatedAt,
       };
 
-  factory SiparaMarker.fromJson(Map<String, dynamic> json) => SiparaMarker(
-        id: json['id'] as String? ?? '',
-        juzNumber: (json['juzNumber'] as num?)?.toInt() ?? 1,
-        surahNumber: (json['surahNumber'] as num?)?.toInt() ?? 1,
-        surahName: json['surahName'] as String? ?? '',
-        ayahNumber: (json['ayahNumber'] as num?)?.toInt() ?? 1,
-        label: json['label'] as String? ?? 'روزانہ تلاوت',
-        color: json['color'] as String? ?? 'gold',
-        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+  factory SiparaMarker.fromJson(Map<String, dynamic> json) {
+    final updated = (json['updatedAt'] as num?)?.toInt() ?? 0;
+    final created = (json['createdAt'] as num?)?.toInt() ?? updated;
+    final rawMode = (json['mode'] as String?) ?? 'surah';
+    final safeMode =
+        (rawMode == 'juz' || rawMode == 'surah' || rawMode == 'mushaf')
+            ? rawMode
+            : 'surah';
+    return SiparaMarker(
+      id: json['id'] as String? ?? '',
+      juzNumber: (json['juzNumber'] as num?)?.toInt() ?? 1,
+      surahNumber: (json['surahNumber'] as num?)?.toInt() ?? 1,
+      surahName: json['surahName'] as String? ?? '',
+      ayahNumber: (json['ayahNumber'] as num?)?.toInt() ?? 1,
+      mushafPage: (json['mushafPage'] as num?)?.toInt(),
+      mode: safeMode,
+      label: json['label'] as String? ?? 'روزانہ تلاوت',
+      color: json['color'] as String? ?? 'gold',
+      createdAt: created,
+      updatedAt: updated,
+    );
+  }
+}
+
+/// Canonical deep-link navigation target passed to QuranReaderScreen.
+/// Guarantees exact (surahNumber, ayahNumber) resolution with validated bounds.
+class QuranNavigationTarget {
+  final int surahNumber; // 1..114
+  final int ayahNumber; // 1..maxInSurah
+  final int juzNumber; // 1..30
+  final int? mushafPage; // optional 1..604
+  final String mode; // 'juz' | 'surah' | 'mushaf'
+  final String? bookmarkId;
+  final bool highlightTarget;
+  final bool wasRepaired;
+  final int nonce;
+
+  const QuranNavigationTarget({
+    required this.surahNumber,
+    required this.ayahNumber,
+    required this.juzNumber,
+    this.mushafPage,
+    this.mode = 'surah',
+    this.bookmarkId,
+    this.highlightTarget = false,
+    this.wasRepaired = false,
+    this.nonce = 0,
+  });
+
+  QuranNavigationTarget copyWith({
+    int? surahNumber,
+    int? ayahNumber,
+    int? juzNumber,
+    int? mushafPage,
+    String? mode,
+    String? bookmarkId,
+    bool? highlightTarget,
+    bool? wasRepaired,
+    int? nonce,
+  }) =>
+      QuranNavigationTarget(
+        surahNumber: surahNumber ?? this.surahNumber,
+        ayahNumber: ayahNumber ?? this.ayahNumber,
+        juzNumber: juzNumber ?? this.juzNumber,
+        mushafPage: mushafPage ?? this.mushafPage,
+        mode: mode ?? this.mode,
+        bookmarkId: bookmarkId ?? this.bookmarkId,
+        highlightTarget: highlightTarget ?? this.highlightTarget,
+        wasRepaired: wasRepaired ?? this.wasRepaired,
+        nonce: nonce ?? this.nonce,
       );
 }
 

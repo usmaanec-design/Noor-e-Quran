@@ -7,8 +7,11 @@ import '../services/app_state.dart';
 import '../services/location_service.dart';
 import '../services/prayer_time_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/animated_daily_ayah_card.dart';
 import '../widgets/luxury_ui.dart';
 import '../widgets/speedometer_gauge.dart';
+import 'qibla_compass_screen.dart';
+import 'tasbeeh_counter_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -414,13 +417,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 label: 'قبلہ و کعبہ',
                 assetPath: 'assets/icons/icon_qibla.jpg',
                 accent: accent,
-                onTap: () => appState.setTab(4),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const QiblaCompassScreen(),
+                  ),
+                ),
               ),
               _LuxuryHomeTile(
                 label: 'تسبیح کاؤنٹر',
                 assetPath: 'assets/icons/icon_tasbeeh.png',
                 accent: accent,
-                onTap: () => appState.setTab(4),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const TasbeehCounterScreen(),
+                  ),
+                ),
               ),
               _LuxuryHomeTile(
                 label: 'دعائیں و مزید',
@@ -537,101 +548,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 16),
 
-        // 5. ILLUMINATED FLORAL MUSHAF DAILY AYAH CARD
+        // 5. ILLUMINATED ROTATING-MANDALA DAILY AYAH CARD + COMPACT WHATSAPP SHARE
         StaggeredFadeSlide(
           index: 4,
-          child: Container(
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.darkCard : AppColors.mushafPaper,
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: [
-                BoxShadow(
-                  color: accent.withValues(alpha: 0.08),
-                  blurRadius: 14,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-            ),
-            child: CustomPaint(
-              painter: FloralOrnamentPainter(accentColor: accent),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(26, 22, 26, 18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.auto_awesome_rounded,
-                            size: 18, color: AppColors.gold),
-                        const SizedBox(width: 6),
-                        Text(
-                          'آج کی منتخب آیت',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w900,
-                            color: isDark ? AppColors.goldLight : accent,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 9, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            dailyAyah.reference,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: isDark ? AppColors.goldLight : accent,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      dailyAyah.arabic,
-                      textAlign: TextAlign.center,
-                      style: AppTheme.arabicStyle(
-                        fontSize: 25,
-                        color: isDark ? Colors.white : AppColors.mushafInk,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      dailyAyah.urdu,
-                      textAlign: TextAlign.center,
-                      style: AppTheme.urduStyle(
-                        fontSize: 14.5,
-                        color: cs.onSurface,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.center,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 18, vertical: 8),
-                        ),
-                        onPressed: () => appState.openSurahAyah(
-                          dailyAyah.surahNumber,
-                          ayahNumber: dailyAyah.ayahNumber,
-                        ),
-                        icon: const Icon(Icons.menu_book_rounded, size: 16),
-                        label: const Text('قرآن میں کھولیں'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          child: AnimatedDailyAyahCard(
+            dailyAyah: dailyAyah,
+            accent: accent,
+            onOpenInQuran: () => appState.openSurahAyah(
+              dailyAyah.surahNumber,
+              ayahNumber: dailyAyah.ayahNumber,
             ),
           ),
         ),
